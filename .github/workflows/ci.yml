@@ -1,0 +1,42 @@
+# Continuous integration: runs on every push to main and on every pull request.
+# It proves the notebooks still work end to end before anything is merged.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (Spark runs on the JVM)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install pyspark==4.0.1 pyyaml
+
+      - name: Check every notebook is valid Python
+        run: python -m py_compile notebooks/*.py tests/*.py
+
+      - name: Check the job and bundle definitions are valid YAML
+        run: python -c "import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob('jobs/*.yml') + ['databricks.yml']]; print('YAML OK')"
+
+      - name: Create the local folder that stands in for Unity Catalog volumes
+        run: sudo mkdir -p /Volumes && sudo chown "$USER" /Volumes
+
+      - name: Run the whole pipeline on local Spark (two batches + re-run checks)
+        run: python tests/run_local.py
