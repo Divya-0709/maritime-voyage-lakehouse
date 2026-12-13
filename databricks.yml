@@ -1,0 +1,29 @@
+# Databricks Asset Bundle: the project's deployable unit.
+# `databricks bundle deploy -t dev` uploads the notebooks and creates/updates the job in dev;
+# `-t prod` does the same in production. Only the target settings differ.
+# Reference setup: not deployed from this repository (Free Edition is used through the UI).
+bundle:
+  name: maritime-voyage-lakehouse
+
+include:
+  - jobs/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog the lakehouse is built in
+    default: workspace
+
+targets:
+  dev:
+    default: true
+    mode: development        # prefixes resources with [dev <user>] and pauses schedules
+    variables:
+      catalog: workspace
+
+  prod:
+    mode: production
+    variables:
+      catalog: prod_lakehouse
+    # In a real team, prod deploys run as a service principal, not a person:
+    # run_as:
+    #   service_principal_name: <application-id>

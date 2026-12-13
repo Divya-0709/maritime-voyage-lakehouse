@@ -1,0 +1,81 @@
+# Azure DevOps CI/CD pipeline (reference: written to show the design, not run from this repo).
+# Test on every PR -> deploy to dev on merge to main -> approval -> deploy to prod.
+#
+# One-time setup in Azure DevOps:
+#   * Pipelines > Library: variable groups "databricks-dev" and "databricks-prod", each with
+#     DATABRICKS_HOST and a secret DATABRICKS_TOKEN (or service principal DATABRICKS_CLIENT_ID /
+#     DATABRICKS_CLIENT_SECRET), ideally linked to Azure Key Vault.
+#   * Pipelines > Environments: "prod" with an approval check.
+#   * Repos > Branch policies on main: require this pipeline to pass and a reviewer to approve.
+
+trigger:
+  branches:
+    include: [main]
+
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Test
+    displayName: Test notebooks on local Spark
+    jobs:
+      - job: test
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "3.12"
+          - script: |
+              export JAVA_HOME=$JAVA_HOME_17_X64
+              pip install pyspark==4.0.1 pyyaml
+              python -m py_compile notebooks/*.py tests/*.py
+              sudo mkdir -p /Volumes && sudo chown "$USER" /Volumes
+              python tests/run_local.py
+            displayName: Compile check and end-to-end pipeline test
+
+  - stage: DeployDev
+    displayName: Deploy to dev and run the job
+    dependsOn: Test
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    variables:
+      - group: databricks-dev
+    jobs:
+      - job: deploy_dev
+        steps:
+          - script: curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sudo sh
+            displayName: Install Databricks CLI
+          - script: |
+              databricks bundle validate -t dev
+              databricks bundle deploy -t dev
+              databricks bundle run -t dev maritime_voyage_lakehouse
+            displayName: Validate, deploy and run in dev (integration test)
+            env:
+              DATABRICKS_HOST: $(DATABRICKS_HOST)
+              DATABRICKS_TOKEN: $(DATABRICKS_TOKEN)
+
+  - stage: DeployProd
+    displayName: Deploy to production
+    dependsOn: DeployDev
+    condition: succeeded()
+    variables:
+      - group: databricks-prod
+    jobs:
+      - deployment: deploy_prod
+        environment: prod          # approval check configured on this environment
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - script: curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sudo sh
+                  displayName: Install Databricks CLI
+                - script: |
+                    databricks bundle validate -t prod
+                    databricks bundle deploy -t prod
+                  displayName: Validate and deploy to prod
+                  env:
+                    DATABRICKS_HOST: $(DATABRICKS_HOST)
+                    DATABRICKS_TOKEN: $(DATABRICKS_TOKEN)
