@@ -204,7 +204,7 @@ reports = (spark.table(tbl(BRONZE, "noon_reports_raw")).select(
     num("wind_force_bft", "int").alias("wind_force_bft"),
     num("sea_state", "int").alias("sea_state"),
     "_source_file", "_ingested_at"))
-#reports = latest_per_key(reports, ["report_id"], ["_ingested_at", "_source_file"])   # same report sent twice
+reports = latest_per_key(reports, ["report_id"], ["_ingested_at", "_source_file"])   # same report sent twice
 reports = (reports.join(known_vessels, "vessel_id", "left")
                   .join(valid_voyages, "voyage_id", "left"))
 
